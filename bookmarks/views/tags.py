@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 
 from bookmarks.forms import TagForm, TagMergeForm
-from bookmarks.models import Bookmark, Tag
+from bookmarks.models import Bookmark, BookmarkBundle, Tag, parse_tag_string
 from bookmarks.type_defs import HttpRequest
 from bookmarks.utils import redirect_with_query
 from bookmarks.views import turbo
@@ -147,6 +147,36 @@ def tag_merge(request: HttpRequest):
                 # Delete the merged tags
                 tag_names = [tag.name for tag in merge_tags]
                 Tag.objects.filter(id__in=merge_tag_ids).delete()
+
+                # Update bundle tag references to point to the target tag
+                target_tag_name = target_tag.name
+                user_bundles = BookmarkBundle.objects.filter(owner=request.user)
+                for bundle in user_bundles:
+                    needs_save = False
+                    for field_name in ['any_tags', 'all_tags', 'excluded_tags']:
+                        tag_string = getattr(bundle, field_name)
+                        if not tag_string:
+                            continue
+                        tag_names_list = parse_tag_string(tag_string, " ")
+                        updated = False
+                        for i, existing_name in enumerate(tag_names_list):
+                            for old_name in tag_names:
+                                if existing_name.lower() == old_name.lower():
+                                    tag_names_list[i] = target_tag_name
+                                    updated = True
+                                    break
+                        if updated:
+                            seen = set()
+                            unique_names = []
+                            for name in tag_names_list:
+                                lower = name.lower()
+                                if lower not in seen:
+                                    seen.add(lower)
+                                    unique_names.append(name)
+                            setattr(bundle, field_name, " ".join(unique_names))
+                            needs_save = True
+                    if needs_save:
+                        bundle.save()
 
                 messages.success(
                     request,

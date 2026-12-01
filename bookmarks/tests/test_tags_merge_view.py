@@ -3,7 +3,7 @@ from bs4.element import CData, NavigableString
 from django.test import TestCase
 from django.urls import reverse
 
-from bookmarks.models import Bookmark, Tag
+from bookmarks.models import Bookmark, BookmarkBundle, Tag
 from bookmarks.tests.helpers import BookmarkFactoryMixin, HtmlTestMixin
 
 
