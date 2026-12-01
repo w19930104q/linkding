@@ -390,8 +390,13 @@ def handle_action(request: HttpRequest, query: QuerySet[Bookmark] = None):
 
         # Determine set of bookmarks
         if request.POST.get("bulk_select_across") == "on":
-            # Query full list of bookmarks across all pages
-            bookmark_ids = query.only("id").values_list("id", flat=True)
+            # Use precomputed snapshot of bookmark IDs from page load time,
+            # so that bookmarks created after page load are not silently included.
+            snapshot_str = request.POST.get("bulk_select_across_ids", "")
+            if snapshot_str:
+                bookmark_ids = [int(id) for id in snapshot_str.split(",") if id]
+            else:
+                bookmark_ids = query.only("id").values_list("id", flat=True)
         else:
             # Use only selected bookmarks
             bookmark_ids = request.POST.getlist("bookmark_id")

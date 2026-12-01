@@ -221,6 +221,13 @@ class BookmarkListContext:
         self.bookmarks_page = bookmarks_page
         self.bookmarks_total = paginator.count
 
+        # Snapshot of all bookmark IDs matching the current query at page load time.
+        # Used by bulk "select across" to prevent newly created bookmarks from being
+        # silently included when the form is submitted.
+        self.bookmark_ids_snapshot = list(
+            query_set.values_list("id", flat=True)
+        )
+
         self.return_url = request_context.index()
         self.action_url = request_context.action()
 

@@ -8,6 +8,7 @@
         tabindex="-1"
         style="--ld-bookmark-description-max-lines:{{ bookmark_list.description_max_lines }}"
         data-bookmarks-total="{{ bookmark_list.bookmarks_total }}">
+      <input type="hidden" name="bulk_select_across_ids" value="{% for id in bookmark_list.bookmark_ids_snapshot %}{{ id }}{% if not forloop.last %},{% endif %}{% endfor %}">
       {% for bookmark_item in bookmark_list.items %}
         <li data-bookmark-id="{{ bookmark_item.id }}"
             role="listitem"
