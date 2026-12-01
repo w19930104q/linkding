@@ -220,11 +220,13 @@ def _schedule_bookmarks_without_previews_task(user_id: int):
 
 def refresh_metadata(bookmark: Bookmark):
     if not settings.LD_DISABLE_BACKGROUND_TASKS:
-        _refresh_metadata_task(bookmark.id)
+        refresh_snapshot = timezone.now()
+        Bookmark.objects.filter(id=bookmark.id).update(date_modified=refresh_snapshot)
+        _refresh_metadata_task(bookmark.id, refresh_snapshot)
 
 
 @task()
-def _refresh_metadata_task(bookmark_id: int):
+def _refresh_metadata_task(bookmark_id: int, date_modified_snapshot=None):
     try:
         bookmark = Bookmark.objects.get(id=bookmark_id)
     except Bookmark.DoesNotExist:
@@ -233,14 +235,33 @@ def _refresh_metadata_task(bookmark_id: int):
     logger.info(f"Refresh metadata for bookmark. url={bookmark.url}")
 
     metadata = load_website_metadata(bookmark.url)
-    if metadata.title:
-        bookmark.title = metadata.title
-    if metadata.description:
-        bookmark.description = metadata.description
-    bookmark.date_modified = timezone.now()
 
-    bookmark.save()
-    logger.info(f"Successfully refreshed metadata for bookmark. url={bookmark.url}")
+    update_fields = {"date_modified": timezone.now()}
+    if metadata.title:
+        update_fields["title"] = metadata.title
+    if metadata.description:
+        update_fields["description"] = metadata.description
+
+    if date_modified_snapshot is not None:
+        updated_rows = Bookmark.objects.filter(
+            id=bookmark_id, date_modified=date_modified_snapshot
+        ).update(**update_fields)
+        if updated_rows:
+            logger.info(
+                f"Successfully refreshed metadata for bookmark. url={bookmark.url}"
+            )
+        else:
+            logger.info(
+                f"Skipped metadata refresh for bookmark: data was modified since refresh was triggered. url={bookmark.url}"
+            )
+    else:
+        for field, value in update_fields.items():
+            setattr(bookmark, field, value)
+        bookmark.save()
+        logger.info(
+            f"Successfully refreshed metadata for bookmark. url={bookmark.url}"
+        )
+
 
 
 def is_html_snapshot_feature_active() -> bool:

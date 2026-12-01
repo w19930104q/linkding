@@ -3,6 +3,7 @@ from unittest import mock
 import waybackpy
 from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from huey.contrib.djhuey import HUEY as huey
 from waybackpy.exceptions import WaybackError
 
@@ -845,3 +846,104 @@ class BookmarkTasksTestCase(TestCase, BookmarkFactoryMixin):
             bookmark.refresh_from_db()
             self.assertEqual(bookmark.title, "New title")
             self.assertEqual(bookmark.description, "New description")
+
+    def test_refresh_metadata_should_not_overwrite_manual_edits_during_refresh(self):
+        bookmark = self.setup_bookmark(
+            title="Initial title",
+            description="Initial description",
+        )
+        mock_website_metadata = WebsiteMetadata(
+            url=bookmark.url,
+            title="Fetched title",
+            description="Fetched description",
+            preview_image=None,
+        )
+
+        def mock_load_impl(url):
+            # Simulate user editing the bookmark while refresh is in progress
+            bookmark.title = "User edited title"
+            bookmark.description = "User edited description"
+            bookmark.save()
+            return mock_website_metadata
+
+        with mock.patch(
+            "bookmarks.services.tasks.load_website_metadata"
+        ) as mock_load_website_metadata:
+            mock_load_website_metadata.side_effect = mock_load_impl
+
+            tasks.refresh_metadata(bookmark)
+
+            bookmark.refresh_from_db()
+            self.assertEqual(bookmark.title, "User edited title")
+            self.assertEqual(bookmark.description, "User edited description")
+
+    def test_refresh_metadata_two_refreshes_last_one_wins(self):
+        bookmark = self.setup_bookmark(
+            title="Initial title",
+            description="Initial description",
+        )
+        first_metadata = WebsiteMetadata(
+            url=bookmark.url,
+            title="First refresh title",
+            description="First refresh description",
+            preview_image=None,
+        )
+        second_metadata = WebsiteMetadata(
+            url=bookmark.url,
+            title="Second refresh title",
+            description="Second refresh description",
+            preview_image=None,
+        )
+
+        # Trigger refresh 1 — stamps date_modified = T1
+        with mock.patch(
+            "bookmarks.services.tasks.load_website_metadata"
+        ) as mock_load:
+            mock_load.return_value = first_metadata
+            tasks.refresh_metadata(bookmark)
+
+        bookmark.refresh_from_db()
+        self.assertEqual(bookmark.title, "First refresh title")
+
+        # Trigger refresh 2 — stamps date_modified = T2
+        # This should succeed because its snapshot matches the current date_modified
+        with mock.patch(
+            "bookmarks.services.tasks.load_website_metadata"
+        ) as mock_load:
+            mock_load.return_value = second_metadata
+            tasks.refresh_metadata(bookmark)
+
+        bookmark.refresh_from_db()
+        self.assertEqual(bookmark.title, "Second refresh title")
+        self.assertEqual(bookmark.description, "Second refresh description")
+
+    def test_refresh_metadata_stale_snapshot_is_skipped(self):
+        bookmark = self.setup_bookmark(
+            title="Initial title",
+            description="Initial description",
+        )
+
+        # Simulate scenario where a refresh was triggered (T1 stamped)
+        # then another refresh or user edit changed date_modified to T2
+        # The task with snapshot T1 should be skipped
+        stale_snapshot = bookmark.date_modified
+        bookmark.date_modified = timezone.now()
+        bookmark.save()
+
+        mock_website_metadata = WebsiteMetadata(
+            url=bookmark.url,
+            title="Should not be applied",
+            description="Should not be applied",
+            preview_image=None,
+        )
+
+        with mock.patch(
+            "bookmarks.services.tasks.load_website_metadata"
+        ) as mock_load_website_metadata:
+            mock_load_website_metadata.return_value = mock_website_metadata
+
+            tasks._refresh_metadata_task(bookmark.id, stale_snapshot)
+
+            bookmark.refresh_from_db()
+            self.assertEqual(bookmark.title, "Initial title")
+            self.assertEqual(bookmark.description, "Initial description")
